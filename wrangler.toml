@@ -4,6 +4,10 @@ compatibility_date = "2026-08-15"
 workers_dev = false
 preview_urls = false
 
+[[routes]]
+pattern = "report.submersion.app"
+custom_domain = true
+
 # The hourly run deletes expired counters, the other one does the daily work.
 [triggers]
 crons = ["5 * * * *", "35 3 * * *"]
@@ -14,6 +18,7 @@ enabled = false
 
 [vars]
 GITHUB_REPOSITORY = "submersion-app/submersion"
+# Filled in during setup, see docs/setup.md. None of these is a secret.
 GITHUB_APP_ID = ""
 GITHUB_INSTALLATION_ID = ""
 REPORTS_PER_INSTALLATION = "5"
@@ -21,6 +26,7 @@ REPORTS_PER_ADDRESS = "10"
 REQUESTS_PER_ADDRESS = "100"
 
 [[d1_databases]]
+# database_id comes from `wrangler d1 create`, see docs/setup.md.
 binding = "DB"
 database_name = "report-relay"
 database_id = "00000000-0000-0000-0000-000000000000"
