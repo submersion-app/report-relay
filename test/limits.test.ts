@@ -51,6 +51,25 @@ test("a repeated send is answered even when the limit is reached", async () => {
   expect(await status(first)).toBe(200);
 });
 
+test("a retry returns no place that another report took", async () => {
+  fake.loseAnswerTo = (method, path) => method === "POST" && path.endsWith("/issues");
+  const lost = await sendBody({ target: { type: "new" } });
+  await status(lost, "192.0.2.1");
+  fake.issues.pop();
+  fake.loseAnswerTo = undefined;
+  await status(await sendBody(), "192.0.2.2");
+  advance(61);
+  fake.addIssue({ number: 7, state: "closed" });
+  expect(await status({ ...lost, target: { type: "comment", issueNumber: 7 } }, "192.0.2.2")).toBe(409);
+  const counts = (await rows("rate_counts")).filter((row) => row.bucket === "reports-address");
+  expect(counts.map((row) => row.count)).toEqual([1, 1]);
+});
+
+test("refused text counts as a request", async () => {
+  await status({ formatVersion: 1 });
+  expect(await rows("rate_counts")).toMatchObject([{ bucket: "requests", count: 1 }]);
+});
+
 test("a hundred requests a day for each address, whatever they ask", async () => {
   const env = { ...testEnv, REQUESTS_PER_ADDRESS: "3" };
   const ask = async (path: string, body: unknown) => (await call(post(path, body), env)).status;

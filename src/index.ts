@@ -1,4 +1,4 @@
-import { runDaily, runHourly } from "./daily";
+import { deleteExpired, runDaily, runHourly } from "./daily";
 import { cors, RelayError, type Env } from "./http";
 import { handleSend } from "./reports";
 import { handleDelete, handleStatus } from "./status";
@@ -11,8 +11,12 @@ const routes: Record<string, (request: Request, env: Env) => Promise<Response>> 
   "/v1/github/webhook": handleWebhook,
 };
 
-/** Must match the hourly entry in wrangler.toml. */
-const hourly = "5 * * * *";
+/** Must match the times in wrangler.toml. */
+const jobs: Record<string, (env: Env) => Promise<void>> = {
+  "5 * * * *": runHourly,
+  "35 3 * * *": runDaily,
+  "35 4 * * *": deleteExpired,
+};
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -43,7 +47,8 @@ export default {
   },
 
   async scheduled(controller, env): Promise<void> {
-    if (controller.cron === hourly) await runHourly(env);
-    else await runDaily(env);
+    const job = jobs[controller.cron];
+    if (job === undefined) throw new Error(`No job for ${controller.cron}`);
+    await job(env);
   },
 } satisfies ExportedHandler<Env>;

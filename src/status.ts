@@ -8,12 +8,12 @@ const maxTokens = 100;
 
 /** The state of the published reports behind the tokens. */
 export async function handleStatus(request: Request, env: Env): Promise<Response> {
+  await countRequest(request, env);
   const { tokens } = object(await readJson(request));
   if (!Array.isArray(tokens) || tokens.length > maxTokens) {
     throw new RelayError("invalid", "tokens");
   }
   const parsed = tokens.map(parseToken);
-  await countRequest(request, env);
 
   const byHash = new Map<string, string>();
   for (const token of parsed) byHash.set(await hmac(env, "token", token), token);
@@ -37,8 +37,8 @@ export async function handleStatus(request: Request, env: Env): Promise<Response
  * 30 days, so sending abuse and tapping Remove does not avoid a block.
  */
 export async function handleDelete(request: Request, env: Env): Promise<Response> {
-  const token = parseToken(object(await readJson(request)).token);
   await countRequest(request, env);
+  const token = parseToken(object(await readJson(request)).token);
   await env.DB.prepare(
     "UPDATE reports SET token_hash = NULL, removed_at = ? WHERE token_hash = ?",
   )

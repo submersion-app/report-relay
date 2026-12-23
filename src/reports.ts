@@ -28,11 +28,11 @@ export interface ReportRow {
 const pendingSeconds = 60;
 
 export async function handleSend(request: Request, env: Env): Promise<Response> {
+  const addressHash = await countRequest(request, env);
   const report = parseReport(await readJson(request));
   const text = await formatReport(report);
   if (text.hash !== report.textHash) throw new RelayError("text_mismatch");
 
-  const addressHash = await countRequest(request, env);
   const tokenHash = await hmac(env, "token", report.token);
   const installationHash = await hmac(env, "installation", report.installationId);
   const block = await env.DB.prepare("SELECT 1 FROM blocks WHERE installation_hash = ?")
@@ -44,18 +44,32 @@ export async function handleSend(request: Request, env: Env): Promise<Response> 
   const row = await env.DB.prepare("SELECT * FROM reports WHERE report_id = ?")
     .bind(report.reportId)
     .first<ReportRow>();
+  // The record's updated_at while it is this request's to change. Another
+  // request may take over after a minute.
+  let turn: number | null = null;
   if (row === null) {
     await checkLimits(env, installationHash, addressHash);
   } else {
     if (row.token_hash !== tokenHash) throw new RelayError("invalid", "token");
     if (row.status === "published") return published(env, row);
-    const found = await findEarlierSend(env, github, row);
-    if (found !== null) return published(env, found);
+    turn = await takeTurn(env, row);
+    const posted = await lookUp(github, row);
+    if (posted !== null) {
+      await markPublished(env, row.report_id, posted);
+      return published(env, {
+        text_hash: row.text_hash,
+        issue_number: posted.issueNumber,
+        comment_id: posted.commentId,
+      });
+    }
   }
 
-  // From here on the report holds a place in the limits. It is given back,
-  // and the record goes, unless the report is public or may be.
-  let ownsRecord = row !== null;
+  // Undoes what this request did, unless the report is public or may be.
+  const release = async () => {
+    if (turn !== null) await deletePending(env, report.reportId, turn);
+    // A retry goes on using the place that the first send took.
+    if (row === null) await giveBack(env, installationHash, addressHash);
+  };
   let mayBePublic = false;
   try {
     const { target } = report;
@@ -69,54 +83,44 @@ export async function handleSend(request: Request, env: Env): Promise<Response> 
     if (target.type === "undecided") {
       const issues = await github.searchOpenIssues(text.title).catch(() => []);
       if (issues.length > 0) {
-        await release(env, report, ownsRecord, installationHash, addressHash);
+        await release();
         return json(200, { result: "similar", issues });
       }
     }
-    const wrote = await writePending(env, report, row, tokenHash, installationHash);
+    turn = await writePending(env, report, turn, tokenHash, installationHash);
     // Another request with the same report came first.
-    if (!wrote) throw new RelayError("github_unavailable");
-    ownsRecord = true;
+    if (turn === null) throw new RelayError("github_unavailable");
     mayBePublic = true;
     const posted = await post(github, report, text);
     await markPublished(env, report.reportId, posted);
     return published(env, {
-      ...posted,
       text_hash: text.hash,
       issue_number: posted.issueNumber,
       comment_id: posted.commentId,
     });
   } catch (error) {
     if (!mayBePublic || error instanceof GitHubRefused) {
-      await release(env, report, ownsRecord, installationHash, addressHash);
+      await release();
     }
     throw error;
   }
 }
 
 /**
- * What became of a send without a recorded result: the published record, or
- * null when it never reached GitHub and may be sent again. Throws while that
- * cannot be known.
+ * Lets this request settle a send whose answer was lost, unless the send may
+ * still be on its way or another retry is at it. Returns the new updated_at.
  */
-async function findEarlierSend(
-  env: Env,
-  github: GitHub,
-  row: ReportRow,
-): Promise<ReportRow | null> {
+async function takeTurn(env: Env, row: ReportRow): Promise<number> {
   const time = now();
   if (time - row.updated_at < pendingSeconds) throw new RelayError("github_unavailable");
-  // Of several retries at once, only the first gets to look and post.
   const { meta } = await env.DB.prepare(
-    "UPDATE reports SET updated_at = ?1 WHERE report_id = ?2 AND status = 'pending' AND updated_at = ?3",
+    `UPDATE reports SET updated_at = ?1
+     WHERE report_id = ?2 AND status = 'pending' AND updated_at = ?3`,
   )
     .bind(time, row.report_id, row.updated_at)
     .run();
   if (meta.changes === 0) throw new RelayError("github_unavailable");
-  const posted = await lookUp(github, row);
-  if (posted === null) return null;
-  await markPublished(env, row.report_id, posted);
-  return { ...row, issue_number: posted.issueNumber, comment_id: posted.commentId };
+  return time;
 }
 
 /** Looks on GitHub for the report behind a pending record. */
@@ -146,19 +150,19 @@ export async function markPublished(env: Env, reportId: string, posted: Posted):
     .run();
 }
 
-/** Records the send before GitHub hears of it. False when another one did. */
+/** Records the send before GitHub hears of it. Null when another one did. */
 async function writePending(
   env: Env,
   report: Report,
-  row: ReportRow | null,
+  turn: number | null,
   tokenHash: string,
   installationHash: string,
-): Promise<boolean> {
+): Promise<number | null> {
   const time = now();
   const issue = report.target.type === "comment" ? report.target.issueNumber : null;
   const isComment = issue === null ? 0 : 1;
   const statement =
-    row === null
+    turn === null
       ? env.DB.prepare(
           `INSERT INTO reports (report_id, token_hash, installation_hash, text_hash, kind,
              issue_number, is_comment, status, created_at, updated_at)
@@ -176,9 +180,9 @@ async function writePending(
       : env.DB.prepare(
           `UPDATE reports SET text_hash = ?1, kind = ?2, issue_number = ?3, is_comment = ?4,
              created_at = ?5, updated_at = ?5, checked_at = 0
-           WHERE report_id = ?6 AND status = 'pending'`,
-        ).bind(report.textHash, report.kind, issue, isComment, time, report.reportId);
-  return (await statement.run()).meta.changes > 0;
+           WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7`,
+        ).bind(report.textHash, report.kind, issue, isComment, time, report.reportId, turn);
+  return (await statement.run()).meta.changes > 0 ? time : null;
 }
 
 async function post(
@@ -195,19 +199,12 @@ async function post(
   return { issueNumber, commentId: null, state: "open" };
 }
 
-async function release(
-  env: Env,
-  report: Report,
-  ownsRecord: boolean,
-  installationHash: string,
-  addressHash: string,
-): Promise<void> {
-  if (ownsRecord) {
-    await env.DB.prepare("DELETE FROM reports WHERE report_id = ? AND status = 'pending'")
-      .bind(report.reportId)
-      .run();
-  }
-  await giveBack(env, installationHash, addressHash);
+async function deletePending(env: Env, reportId: string, turn: number): Promise<void> {
+  await env.DB.prepare(
+    "DELETE FROM reports WHERE report_id = ? AND status = 'pending' AND updated_at = ?",
+  )
+    .bind(reportId, turn)
+    .run();
 }
 
 function published(

@@ -8,9 +8,10 @@ preview_urls = false
 pattern = "report.submersion.app"
 custom_domain = true
 
-# The hourly run deletes expired counters, the other one does the daily work.
+# Hourly: expired counters. Then the comparison with GitHub, and an hour later
+# the deletion of old records. src/index.ts tells them apart by these times.
 [triggers]
-crons = ["5 * * * *", "35 3 * * *"]
+crons = ["5 * * * *", "35 3 * * *", "35 4 * * *"]
 
 # Cloudflare would otherwise keep a log of every request.
 [observability]
@@ -20,6 +21,7 @@ enabled = false
 GITHUB_REPOSITORY = "submersion-app/submersion"
 # Filled in during setup, see docs/setup.md. None of these is a secret.
 GITHUB_APP_ID = ""
+GITHUB_APP_SLUG = ""
 GITHUB_INSTALLATION_ID = ""
 REPORTS_PER_INSTALLATION = "5"
 REPORTS_PER_ADDRESS = "10"

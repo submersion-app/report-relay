@@ -7,7 +7,7 @@
     "test": "vitest run",
     "check": "tsc --noEmit",
     "deploy": "wrangler deploy",
-    "block-comment": "node scripts/block-comment.ts",
+    "block": "node scripts/block.ts",
     "send-test": "node scripts/send-test.ts"
   },
   "devDependencies": {

@@ -3,6 +3,8 @@ export interface Env {
   /** `owner/name` of the repository the reports go to. */
   GITHUB_REPOSITORY: string;
   GITHUB_APP_ID: string;
+  /** The App's name in its address on GitHub; it posts as `<slug>[bot]`. */
+  GITHUB_APP_SLUG: string;
   GITHUB_INSTALLATION_ID: string;
   REPORTS_PER_INSTALLATION: string;
   REPORTS_PER_ADDRESS: string;

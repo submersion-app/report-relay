@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { vi } from "vitest";
 import { formatReport } from "../src/format";
 import type { Env } from "../src/http";
+import { deleteExpired, runDaily } from "../src/daily";
 import worker from "../src/index";
 import type { Report } from "../src/validate";
 
@@ -23,6 +24,7 @@ export const publicKey = keys.publicKey;
 export const testEnv: Env = {
   ...(env as unknown as Env),
   GITHUB_APP_ID: "77",
+  GITHUB_APP_SLUG: "relay",
   GITHUB_INSTALLATION_ID: "88",
   GITHUB_APP_KEY: `-----BEGIN PRIVATE KEY-----\n${base64.replace(/.{64}/g, "$&\n")}\n-----END PRIVATE KEY-----\n`,
   GITHUB_WEBHOOK_SECRET: "webhook-secret",
@@ -40,6 +42,13 @@ export function advance(seconds: number): void {
   const time = Date.now() + seconds * 1000;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(time);
+}
+
+/** A night: the daily job, a moment after what came before, and the cleanup. */
+export async function night(): Promise<void> {
+  advance(2);
+  await runDaily(testEnv);
+  await deleteExpired(testEnv);
 }
 
 export async function rows(table: string): Promise<Record<string, unknown>[]> {

@@ -1,4 +1,4 @@
-import { block } from "./format";
+import { block, reportFooter } from "./format";
 import { RelayError, type Env } from "./http";
 
 export interface Issue {
@@ -37,7 +37,10 @@ interface ApiIssue {
   labels: { name: string }[];
   created_at: string;
   pull_request?: object;
-  user: { type: string } | null;
+  user: { login: string } | null;
+}
+export interface ListedIssue extends Issue {
+  number: number;
 }
 interface ApiComment {
   id: number;
@@ -88,18 +91,36 @@ export class GitHub {
     return comment.id;
   }
 
+  /**
+   * Open issues with all words of the title. Without any, those that share at
+   * least two of its telling words, the ones with most of them first.
+   */
   async searchOpenIssues(title: string): Promise<SimilarIssue[]> {
-    const words = title.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-    const query = words
+    const words = title
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+      .trim()
       .slice(0, 200)
       .split(" ")
-      .filter((word) => word !== "" && !["AND", "OR", "NOT"].includes(word))
-      .join(" ");
-    if (query === "") return [];
-    const q = `${query} repo:${this.env.GITHUB_REPOSITORY} is:issue is:open`;
-    const path = `/search/issues?${new URLSearchParams({ q, per_page: "5" })}`;
+      .filter((word) => word !== "" && !["AND", "OR", "NOT"].includes(word));
+    if (words.length === 0) return [];
+    const exact = await this.search(words.join(" "), 5);
+    if (exact.length > 0) return exact;
+
+    const telling = tellingWords(words);
+    if (telling.length < 2) return [];
+    const shared = ({ title }: SimilarIssue) =>
+      telling.filter((word) => title.toLowerCase().includes(word.toLowerCase())).length;
+    return (await this.search(`(${telling.join(" OR ")})`, 20))
+      .filter((issue) => shared(issue) >= 2)
+      .sort((a, b) => shared(b) - shared(a))
+      .slice(0, 5);
+  }
+
+  private async search(words: string, count: number): Promise<SimilarIssue[]> {
+    const q = `${words} repo:${this.env.GITHUB_REPOSITORY} is:issue is:open`;
+    const path = `/search/issues?${new URLSearchParams({ q, per_page: String(count) })}`;
     const { items } = await this.json<{ items: ApiIssue[] }>("GET", path);
-    return items.slice(0, 5).map((issue) => ({
+    return items.slice(0, count).map((issue) => ({
       number: issue.number,
       title: issue.title,
       url: publicUrl(this.env, issue.number),
@@ -110,16 +131,13 @@ export class GitHub {
   async getIssue(number: number): Promise<Issue | "gone"> {
     const response = await this.request("GET", this.repo(`/issues/${number}`));
     if (response.ok) {
-      const issue = await response.json<ApiIssue>();
-      return {
-        state: issue.state,
-        labels: issue.labels.map((label) => label.name),
-        takesComments: issue.state === "open" && !issue.locked && issue.pull_request === undefined,
-      };
+      return readIssue(await response.json<ApiIssue>());
     }
-    if (response.status === 410 || response.status === 301) return "gone";
-    // Also what an App without access gets, for every issue there is.
-    if (response.status === 404 && (await this.request("GET", this.repo(""))).ok) return "gone";
+    if (response.status === 410) return "gone";
+    // An App without access gets 404 for every issue there is, and after the
+    // repository was renamed they all answer 301.
+    const maybeGone = response.status === 404 || response.status === 301;
+    if (maybeGone && (await this.request("GET", this.repo(""))).ok) return "gone";
     throw failure(response.status);
   }
 
@@ -141,20 +159,24 @@ export class GitHub {
     commentedIssue: number | null,
   ): Promise<Posted | null> {
     if (commentedIssue !== null) return this.findComment(reference, since, commentedIssue);
-    const query = {
-      labels: reportedLabel,
-      state: "all",
-      sort: "created",
-      direction: "desc",
-    };
     const issue = await this.findInPages<ApiIssue>(
       this.repo("/issues"),
-      since,
-      query,
-      // GitHub names the App on comments but not on issues.
-      (issue) => issue.user?.type === "Bot" && issue.body?.includes(reference) === true,
+      { ...this.ownIssues, sort: "created", since: isoTime(since) },
+      (issue) => issue.user?.login === this.login && holdsReport(issue.body, reference),
     );
     return issue && { issueNumber: issue.number, commentId: null, state: issue.state };
+  }
+
+  /** The App's issues that changed since [since], latest first, one page. */
+  async recentlyChanged(since: number): Promise<ListedIssue[]> {
+    const search = new URLSearchParams({
+      ...this.ownIssues,
+      sort: "updated",
+      since: isoTime(since),
+      per_page: String(pageSize),
+    });
+    const issues = await this.json<ApiIssue[]>("GET", `${this.repo("/issues")}?${search}`);
+    return issues.map((issue) => ({ number: issue.number, ...readIssue(issue) }));
   }
 
   private async findComment(
@@ -166,25 +188,22 @@ export class GitHub {
     if (issue === "gone") return null;
     const comment = await this.findInPages<ApiComment>(
       this.repo(`/issues/${number}/comments`),
-      since,
-      {},
+      { since: isoTime(since) },
       (comment) =>
         comment.performed_via_github_app?.id === Number(this.env.GITHUB_APP_ID) &&
-        comment.body?.includes(reference) === true,
+        holdsReport(comment.body, reference),
     );
     return comment && { issueNumber: number, commentId: comment.id, state: issue.state };
   }
 
   private async findInPages<T>(
     path: string,
-    since: number,
     query: Record<string, string>,
     matches: (item: T) => boolean,
   ): Promise<T | null> {
     for (let page = 1; page <= maxPages; page++) {
       const search = new URLSearchParams({
         ...query,
-        since: new Date(since * 1000).toISOString(),
         per_page: String(pageSize),
         page: String(page),
       });
@@ -195,6 +214,15 @@ export class GitHub {
     }
     // Not having looked everywhere is not the same as not finding it.
     throw new RelayError("github_unavailable");
+  }
+
+  // Not by label: a maintainer may have removed it.
+  private get ownIssues() {
+    return { creator: this.login, state: "all", direction: "desc" };
+  }
+
+  private get login(): string {
+    return `${this.env.GITHUB_APP_SLUG}[bot]`;
   }
 
   private repo = (path: string) => `/repos/${this.env.GITHUB_REPOSITORY}${path}`;
@@ -262,6 +290,41 @@ export class GitHub {
       throw new RelayError("github_unavailable");
     }
   }
+}
+
+const isoTime = (seconds: number): string => new Date(seconds * 1000).toISOString();
+
+const readIssue = (issue: ApiIssue): Issue => ({
+  state: issue.state,
+  labels: issue.labels.map((label) => label.name),
+  takesComments: issue.state === "open" && !issue.locked && issue.pull_request === undefined,
+});
+
+/**
+ * Whether [body] is the report with this reference and not one that quotes it:
+ * text people wrote cannot hold a literal `</pre>`.
+ */
+const holdsReport = (body: string | null, reference: string): boolean =>
+  body?.replaceAll("\r\n", "\n").includes(`</pre>\n\n${reportFooter(reference)}`) === true;
+
+const commonWords = new Set(
+  `a an and are as at be but by can cannot could do does for from get has have how i if in is it
+   its me my no not of on or please should so that the then there this to too use was we when
+   while will with would you your app add submersion`.split(/\s+/),
+);
+
+/** Up to six different words that say what a title is about, longest first. */
+function tellingWords(words: string[]): string[] {
+  const seen = new Set(commonWords);
+  return words
+    .filter((word) => {
+      const key = word.toLowerCase();
+      if (word.length < 2 || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 6);
 }
 
 export function publicUrl(env: Env, issue: number, commentId: number | null = null): string {

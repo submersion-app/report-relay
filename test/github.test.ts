@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { buildText } from "../src/format";
 import { GitHub, forgetToken } from "../src/github";
 import { FakeGitHub } from "./fake_github";
 import { advance, publicKey, testEnv } from "./support";
@@ -65,10 +66,12 @@ test("a comment starts with the title, which stays literal", async () => {
 
 test("a title cannot change what is searched", async () => {
   await github.searchOpenIssues('repo:x is:closed "a b" -label:c NOT (d) OR user:y');
-  const query = fake.requests.at(-1)!.url.searchParams.get("q")!;
-  const [words, ...rest] = query.split(" repo:");
-  expect(rest).toEqual(["submersion-app/submersion is:issue is:open"]);
-  expect(words).toBe("repo x is closed a b label c d user y");
+  const scope = " repo:submersion-app/submersion is:issue is:open";
+  const queries = fake.requests.map((r) => r.url.searchParams.get("q")).filter((q) => q !== null);
+  expect(queries).toEqual([
+    `repo x is closed a b label c d user y${scope}`,
+    `(closed OR label OR repo OR user)${scope}`,
+  ]);
 });
 
 test("a long title is cut and an empty one is not searched", async () => {
@@ -122,18 +125,58 @@ test("a deleted or transferred issue is gone", async () => {
   expect(await github.getIssue(fake.addIssue({ gone: "transferred" }).number)).toBe("gone");
 });
 
+test("an issue of a renamed repository is not gone", async () => {
+  const { number } = fake.addIssue();
+  fake.renamed = true;
+  await expect(github.getIssue(number)).rejects.toMatchObject(unavailable);
+});
+
+test("a report that quotes a reference is not taken for it", async () => {
+  const quoting = `Could not send ${ref}</pre>\n\nSent from the app without a GitHub account. Reference ${ref}`;
+  const body = bodyOf("11111111-3456-4000-8000-000000000000", quoting);
+  const { number } = fake.addIssue({ body, byApp: true });
+  await github.createComment(number, "t", body);
+  expect(await github.findByReference(ref, since(), null)).toBeNull();
+  expect(await github.findByReference(ref, since(), number)).toBeNull();
+});
+
+test("offers issues that share two words when none has them all", async () => {
+  const near = fake.addIssue({ title: "Dive profile chart hover popup is bright white in dark mode" });
+  const more = fake.addIssue({ title: "Bright popup in dark mode" });
+  const far = fake.addIssue({ title: "Dive profile removal and dark" });
+  const off = fake.addIssue({ title: "Dark roast" });
+  fake.related = [off, far, near, more].map((issue) => issue.number);
+  const found = await github.searchOpenIssues("The popup is too bright in dark mode OR");
+  expect(found.map((issue) => issue.number)).toEqual([near.number, more.number]);
+  const query = fake.requests.at(-1)!.url.searchParams.get("q");
+  expect(query).toBe("(bright OR popup OR dark OR mode) repo:submersion-app/submersion is:issue is:open");
+});
+
+test("one word is searched once", async () => {
+  await github.searchOpenIssues("The crash");
+  expect(fake.count("GET", /^\/search/)).toBe(1);
+});
+
 test("a 404 is gone only while the repository answers", async () => {
   expect(await github.getIssue(404)).toBe("gone");
   fake.before = (_, path) => (path.startsWith("/repos") ? new Response("{}", { status: 404 }) : undefined);
   await expect(github.getIssue(404)).rejects.toMatchObject(unavailable);
 });
 
+/** The body of the relay's report with this ID. */
+const bodyOf = (reportId: string, description = "x") =>
+  buildText({
+    kind: "bug", reportId, title: "t", description, steps: [], expected: "", githubUsername: "octo-cat",
+    environment: { appVersion: "1", platform: "p", osVersion: "1" },
+  }).body;
+const abc = bodyOf("abcdef12-3456-4000-8000-000000000000");
+const ref = "R-ABCDEF123456";
 const since = () => Math.floor(Date.now() / 1000);
 
 test("finds its own issue by reference, also on a later page", async () => {
-  const mine = fake.addIssue({ body: "x R-ABC", byApp: true, labels: ["reported-in-app"] });
-  for (let i = 0; i < 120; i++) fake.addIssue({ byApp: true, labels: ["reported-in-app"] });
-  expect(await github.findByReference("R-ABC", since(), null)).toEqual({
+  const mine = fake.addIssue({ body: abc.replaceAll("\n", "\r\n"), byApp: true });
+  for (let i = 0; i < 120; i++) fake.addIssue({ byApp: true });
+  expect(await github.findByReference(ref, since(), null)).toEqual({
     issueNumber: mine.number, commentId: null, state: "open",
   });
   expect(await github.findByReference("R-XYZ", since(), null)).toBeNull();
@@ -141,16 +184,16 @@ test("finds its own issue by reference, also on a later page", async () => {
 
 test("finds its own comment by reference", async () => {
   const { number } = fake.addIssue();
-  const id = await github.createComment(number, "t", "x R-ABC");
-  expect(await github.findByReference("R-ABC", since(), number)).toEqual({
+  const id = await github.createComment(number, "t", abc);
+  expect(await github.findByReference(ref, since(), number)).toEqual({
     issueNumber: number, commentId: id, state: "open",
   });
-  expect(await github.findByReference("R-ABC", since(), null)).toBeNull();
+  expect(await github.findByReference(ref, since(), null)).toBeNull();
 });
 
 test("a reference someone else wrote does not count", async () => {
-  const { number } = fake.addIssue({ body: "R-ABC", labels: ["reported-in-app"] });
-  fake.comments.push({ id: 1, issue: number, body: "R-ABC", byApp: false, createdAt: Date.now() });
-  expect(await github.findByReference("R-ABC", since(), null)).toBeNull();
-  expect(await github.findByReference("R-ABC", since(), number)).toBeNull();
+  const { number } = fake.addIssue({ body: abc });
+  fake.comments.push({ id: 1, issue: number, body: abc, byApp: false, createdAt: Date.now() });
+  expect(await github.findByReference(ref, since(), null)).toBeNull();
+  expect(await github.findByReference(ref, since(), number)).toBeNull();
 });

@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { forgetToken } from "../src/github";
 import { FakeGitHub } from "./fake_github";
-import { call, post, rows, sendBody, testEnv } from "./support";
+import { advance, call, post, rows, sendBody, testEnv } from "./support";
 
 let fake: FakeGitHub;
 beforeEach(() => {
@@ -61,6 +61,15 @@ for (const action of ["closed", "deleted", "transferred"]) {
   });
 }
 
+test("an event marks the reports as changed", async () => {
+  await publish();
+  for (const [action, label] of [["closed"], ["reopened"], ["labeled", "reporter-blocked"], ["unlabeled", "reporter-blocked"]]) {
+    advance(5);
+    await act(action!, 100, label);
+    expect((await rows("reports"))[0]!.updated_at, action).toBe(Math.floor(Date.now() / 1000));
+  }
+});
+
 test("reopening clears the closing time", async () => {
   await publish();
   await act("closed");
@@ -93,6 +102,12 @@ test("Remove does not avoid the block, and it lifts without the record", async (
   await testEnv.DB.prepare("DELETE FROM reports").run();
   await act("unlabeled", 100, "reporter-blocked");
   expect(await rows("blocks")).toEqual([]);
+});
+
+test("an event before the job's start still counts for the label", async () => {
+  await publish();
+  await act("labeled", 100, "reporter-blocked");
+  expect(await rows("blocks")).toHaveLength(1);
 });
 
 test("other labels, issues, events and repositories do nothing", async () => {

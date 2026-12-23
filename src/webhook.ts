@@ -25,35 +25,26 @@ export async function handleWebhook(request: Request, env: Env): Promise<Respons
 }
 
 async function apply(env: Env, { action, issue, label }: IssueEvent): Promise<void> {
+  const time = now();
+  // updated_at tells a daily job under way that it knows less than this.
+  const update = (columns: string) =>
+    env.DB.prepare(
+      `UPDATE reports SET ${columns} updated_at = ?1
+       WHERE status = 'published' AND issue_number = ?2`,
+    ).bind(time, issue.number);
   const issues = JSON.stringify([issue.number]);
-  switch (action) {
-    case "closed":
-    case "deleted":
-    case "transferred":
-      await env.DB.prepare(
-        `UPDATE reports SET issue_state = 'closed', closed_at = COALESCE(closed_at, ?)
-         WHERE status = 'published' AND issue_number = ?`,
-      )
-        .bind(now(), issue.number)
-        .run();
-      break;
-    case "reopened":
-      await env.DB.prepare(
-        `UPDATE reports SET issue_state = 'open', closed_at = NULL
-         WHERE status = 'published' AND issue_number = ?`,
-      )
-        .bind(issue.number)
-        .run();
-      break;
-    case "labeled":
-      if (label?.name === blockedLabel) {
-        await env.DB.prepare(blockOpenersSql).bind(issues, now()).run();
-      }
-      break;
-    case "unlabeled":
-      if (label?.name === blockedLabel) {
-        await env.DB.prepare(unblockOpenersSql).bind(issues).run();
-      }
+  const isBlockLabel = label?.name === blockedLabel;
+  if (action === "closed" || action === "deleted" || action === "transferred") {
+    await update("issue_state = 'closed', closed_at = COALESCE(closed_at, ?1),").run();
+  } else if (action === "reopened") {
+    await update("issue_state = 'open', closed_at = NULL,").run();
+  } else if (action === "labeled" && isBlockLabel) {
+    await env.DB.batch([
+      env.DB.prepare(blockOpenersSql).bind(issues, time, time + 1),
+      update(""),
+    ]);
+  } else if (action === "unlabeled" && isBlockLabel) {
+    await env.DB.batch([env.DB.prepare(unblockOpenersSql).bind(issues, time + 1), update("")]);
   }
 }
 

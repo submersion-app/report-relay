@@ -30,12 +30,12 @@ hundred requests a day for each IP address. All three are variables in
 
 - **An issue:** add the label `reporter-blocked`. The installation that opened it
   can publish nothing more. Removing the label lifts the block.
-- **A comment:** `npm run block-comment -- <comment id>`, and the same with
+- **A comment:** `npm run block -- comment <id>`, and the same with
   `--remove` to lift it. The ID is the number after `#issuecomment-` in its link.
   It works while the report's record exists.
 
 To take down abusive text without lifting the block, delete the issue and leave
-the label on it.
+the label on it. `npm run block -- issue <number> --remove` lifts it later.
 
 ## Development
 

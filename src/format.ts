@@ -23,6 +23,10 @@ export function reportReference(reportId: string): string {
   return `R-${reportId.replaceAll("-", "").slice(0, 12).toUpperCase()}`;
 }
 
+/** How the relay's own part of a report starts. */
+export const reportFooter = (reference: string): string =>
+  `Sent from the app without a GitHub account. Reference ${reference}`;
+
 export async function formatReport(
   report: ReportText,
 ): Promise<{ title: string; body: string; hash: string }> {
@@ -51,7 +55,7 @@ export function buildText(report: ReportText): { title: string; body: string } {
       `${oneLine(`Submersion ${appVersion}`)}\n${oneLine(`${platform} ${osVersion}`)}`,
     ),
   );
-  let footer = `Sent from the app without a GitHub account. Reference ${reportReference(report.reportId)}`;
+  let footer = reportFooter(reportReference(report.reportId));
   const username = report.githubUsername.trim().replace(/^@/, "");
   if (username !== "") footer += `\nGitHub user: @${username}`;
   parts.push(footer);
@@ -63,12 +67,17 @@ const section = (heading: string, text: string) => `### ${heading}\n${block(text
 // These name the characters they act on instead of using trim() or \s, whose
 // idea of whitespace differs between JavaScript and the app's Dart.
 
-export const clean = (text: string): string =>
-  text
+export function clean(text: string): string {
+  const cleaned = text
     .replace(/\r\n?/g, "\n")
     .replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, "")
-    .replace(/^\n+/, "")
-    .replace(/[ \t\n]+$/, "");
+    .replace(/^\n+/, "");
+  // Not /[ \t\n]+$/: on a long run inside the text, that takes longer than the
+  // free plan allows for a whole request.
+  let end = cleaned.length;
+  while (end > 0 && " \t\n".includes(cleaned[end - 1]!)) end--;
+  return cleaned.slice(0, end);
+}
 
 export const oneLine = (text: string): string =>
   clean(text)

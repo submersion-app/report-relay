@@ -13,6 +13,9 @@ beforeEach(() => {
 const url = "https://github.com/submersion-app/submersion/issues";
 const send = async (body: unknown, ip?: string) => answer(await call(post("/v1/reports", body, ip)));
 const unavailable = [503, { error: "github_unavailable" }];
+const lose = () => {
+  fake.loseAnswerTo = (method, path) => method === "POST" && path.endsWith("/issues");
+};
 const creates = () => fake.count("POST", /\/issues$/);
 
 test("publishes a report as an issue", async () => {
@@ -145,6 +148,50 @@ test("nothing is posted while a lost report cannot be looked for", async () => {
   fake.before = (method, path) =>
     method === "GET" && path.endsWith("/issues") ? new Response("{}", { status: 500 }) : undefined;
   expect(await send(body)).toEqual(unavailable);
+  expect(creates()).toBe(1);
+});
+
+for (const slowOneFails of [false, true]) {
+  test(`a slow retry that lost its turn ${slowOneFails ? "removes no record" : "does not post"}`, async () => {
+    const body = await sendBody({ githubUsername: "octo-cat", target: { type: "new" } });
+    fake.before = (method, path) =>
+      method === "POST" && path.endsWith("/issues") ? new Response("{}", { status: 502 }) : undefined;
+    await send(body);
+    fake.before = undefined;
+    const failed = creates();
+    advance(61);
+
+    // The first retry hangs at the user name until the second one is posting,
+    // and the second one's answer comes after the first is done.
+    const posting = Promise.withResolvers<void>();
+    let fast: Promise<unknown> | undefined;
+    fake.delay = async (method, path) => {
+      if (path.startsWith("/users") && fast === undefined) {
+        advance(61);
+        fast = send(body);
+        await posting.promise;
+        if (slowOneFails) throw new TypeError("connection lost");
+      } else if (method === "POST" && path.endsWith("/issues")) {
+        posting.resolve();
+        await slow;
+      }
+    };
+    const slow = send(body);
+    expect(await slow).toEqual(unavailable);
+    expect(await fast).toMatchObject([200, { result: "published" }]);
+    expect(await send(body)).toMatchObject([200, { result: "published" }]);
+    expect(creates() - failed).toBe(1);
+  });
+}
+
+test("a lost report is found although its label is gone", async () => {
+  const body = await sendBody();
+  lose();
+  await send(body);
+  fake.loseAnswerTo = undefined;
+  fake.issues[0]!.labels = [];
+  advance(61);
+  expect(await send(body)).toMatchObject([200, { result: "published" }]);
   expect(creates()).toBe(1);
 });
 

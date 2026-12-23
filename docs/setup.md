@@ -16,10 +16,15 @@ Create it under the organization's settings, Developer settings, GitHub Apps:
 - Only on this account.
 
 Generate a private key, then install the App on the scratch repository only. Note
-the App ID and the installation ID, which is the number at the end of the address
+the App ID, the App's name in its address (`github.com/apps/<slug>`) and the
+installation ID, which is the number at the end of the address
 of the installation's settings page.
 
 ## 2. Database
+
+```bash
+npm ci
+```
 
 ```bash
 npx wrangler login
@@ -31,8 +36,8 @@ npx wrangler d1 create report-relay
 
 ## 3. Configuration
 
-In `wrangler.toml`, set `database_id`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`,
-and for now `GITHUB_REPOSITORY` to the scratch repository. Commit it; none of
+In `wrangler.toml`, set `database_id`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+`GITHUB_INSTALLATION_ID`, and for now `GITHUB_REPOSITORY` to the scratch repository. Commit it; none of
 these is a secret.
 
 ## 4. Deployment
@@ -93,6 +98,15 @@ npm run send-test -- https://report.submersion.app
 ## 8. Going live
 
 Install the App on `submersion-app/submersion` and remove the scratch repository
-from the installation. Set `GITHUB_REPOSITORY` to `submersion-app/submersion`,
-empty the tables `reports` and `blocks`, and run **Deploy** again. Then a change in
-the app sets its relay address.
+from the installation. Forget the trial reports, whose issue numbers would
+otherwise point at real issues:
+
+```bash
+npx wrangler d1 execute report-relay --remote --command "DELETE FROM reports; DELETE FROM blocks"
+```
+
+Set `GITHUB_REPOSITORY` to `submersion-app/submersion`, commit it and run
+**Deploy** again. Then a change in the app sets its relay address.
+
+If the repository is ever renamed or moved, change `GITHUB_REPOSITORY` too. Until
+then the relay publishes nothing.

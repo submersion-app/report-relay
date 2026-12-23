@@ -11,6 +11,7 @@ export interface FakeIssue {
   isPullRequest?: boolean;
   byApp: boolean;
   createdAt: number;
+  updatedAt?: number;
   gone?: "deleted" | "transferred" | "missing";
 }
 export interface FakeComment {
@@ -29,11 +30,16 @@ export class FakeGitHub {
   comments: FakeComment[] = [];
   users = ["octo-cat"];
   similar: number[] = [];
+  /** Found only by the wider search, for any of the words. */
+  related: number[] = [];
   requests: { method: string; path: string; url: URL; headers: Headers; body: any }[] = [];
   tokensIssued = 0;
+  renamed = false;
 
   /** Answers instead of GitHub when it returns something. */
   before?: (method: string, path: string) => Response | undefined;
+  /** Runs before the answer is returned. */
+  delay?: (method: string, path: string) => Promise<void>;
   /** Loses the answer of a request that GitHub did carry out. */
   loseAnswerTo?: (method: string, path: string) => boolean;
 
@@ -72,6 +78,7 @@ export class FakeGitHub {
     const early = this.before?.(request.method, path);
     if (early !== undefined) return early;
     const response = this.respond(request.method, path, url, text === "" ? null : JSON.parse(text));
+    await this.delay?.(request.method, path);
     if (this.loseAnswerTo?.(request.method, path)) throw new TypeError("connection lost");
     return response;
   }
@@ -84,9 +91,14 @@ export class FakeGitHub {
         { status: 201 },
       );
     }
+    if (this.renamed && path.startsWith(repo)) return new Response("{}", { status: 301 });
     if (path === repo) return Response.json({ full_name: "submersion-app/submersion" });
     if (path === "/search/issues") {
-      return Response.json({ items: this.similar.map((n) => this.issueJson(this.issue(n)!)) });
+      return Response.json({
+        items: (url.searchParams.get("q")!.includes(" OR ") ? this.related : this.similar).map((n) =>
+          this.issueJson(this.issue(n)!),
+        ),
+      });
     }
     const user = /^\/users\/(.+)$/.exec(path)?.[1];
     if (user !== undefined) return new Response("{}", { status: this.users.includes(user) ? 200 : 404 });
@@ -97,11 +109,13 @@ export class FakeGitHub {
     const page = Number(url.searchParams.get("page") ?? "1") - 1;
     const size = Number(url.searchParams.get("per_page") ?? "30");
     const since = Date.parse(url.searchParams.get("since") ?? "1970-01-01T00:00:00Z");
-    const slice = <T extends { createdAt: number }>(all: T[]) =>
-      all.filter((x) => x.createdAt >= since).slice(page * size, (page + 1) * size);
+    const slice = <T extends { createdAt: number; updatedAt?: number }>(all: T[]) =>
+      all.filter((x) => (x.updatedAt ?? x.createdAt) >= since).slice(page * size, (page + 1) * size);
     if (path === `${repo}/issues`) {
-      const label = url.searchParams.get("labels");
-      const found = this.issues.filter((i) => label === null || i.labels.includes(label)).reverse();
+      const creator = url.searchParams.get("creator");
+      const found = this.issues
+        .filter((i) => !i.gone && (creator === null || (creator === "relay[bot]" && i.byApp)))
+        .reverse();
       return Response.json(slice(found).map((i) => this.issueJson(i)));
     }
     const match = /^\/issues\/(\d+)(\/comments)?$/.exec(path.slice(repo.length));
@@ -125,10 +139,10 @@ export class FakeGitHub {
     number: i.number, title: i.title, body: i.body, state: i.state, locked: i.locked ?? false,
     labels: i.labels.map((name) => ({ name })), created_at: new Date(i.createdAt).toISOString(),
     // Real GitHub leaves this null on issues, also on those an App opened.
-    performed_via_github_app: null, user: { type: i.byApp ? "Bot" : "User" }, ...(i.isPullRequest ? { pull_request: {} } : {}),
+    performed_via_github_app: null, user: { login: i.byApp ? "relay[bot]" : "someone" }, ...(i.isPullRequest ? { pull_request: {} } : {}),
   });
   private commentJson = (c: FakeComment) => ({
     id: c.id, body: c.body, created_at: new Date(c.createdAt).toISOString(),
-    performed_via_github_app: c.byApp ? { id: 77 } : null, user: { type: c.byApp ? "Bot" : "User" },
+    performed_via_github_app: c.byApp ? { id: 77 } : null, user: { login: c.byApp ? "relay[bot]" : "someone" },
   });
 }
