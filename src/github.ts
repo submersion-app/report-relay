@@ -56,10 +56,18 @@ const pageSize = 100;
 const maxPages = 10;
 
 export class GitHub {
-  /** Requests made so far, for the daily job's budget. */
+  /** Requests made so far. */
   calls = 0;
 
-  constructor(private readonly env: Env) {}
+  constructor(
+    private readonly env: Env,
+    private readonly maxCalls = Infinity,
+  ) {}
+
+  /** Whether the next request would be one too many. */
+  get isSpent(): boolean {
+    return this.calls >= this.maxCalls;
+  }
 
   async createIssue(title: string, body: string, kind: "bug" | "change"): Promise<number> {
     const type = kind === "bug" ? "Bug" : "Feature";
@@ -233,6 +241,7 @@ export class GitHub {
     authorization: string,
     body?: object,
   ): Promise<Response> {
+    if (this.isSpent) throw new RelayError("github_unavailable");
     this.calls++;
     try {
       return await fetch(`https://api.github.com${path}`, {

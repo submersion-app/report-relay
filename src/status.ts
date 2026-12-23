@@ -1,4 +1,48 @@
-import { json, readJson, type Env } from "./http";
+import { hmac } from "./hash";
+import { cors, json, now, readJson, RelayError, type Env } from "./http";
 import { countRequest } from "./limits";
-export async function handleStatus(request: Request, env: Env): Promise<Response> { await countRequest(request, env); return json(200, {}); }
-export async function handleDelete(request: Request, env: Env): Promise<Response> { await readJson(request); await countRequest(request, env); return new Response(null, { status: 204 }); }
+import { describe, type ReportRow } from "./reports";
+import { object, parseToken } from "./validate";
+
+const maxTokens = 100;
+
+/** The state of the published reports behind the tokens. */
+export async function handleStatus(request: Request, env: Env): Promise<Response> {
+  const { tokens } = object(await readJson(request));
+  if (!Array.isArray(tokens) || tokens.length > maxTokens) {
+    throw new RelayError("invalid", "tokens");
+  }
+  const parsed = tokens.map(parseToken);
+  await countRequest(request, env);
+
+  const byHash = new Map<string, string>();
+  for (const token of parsed) byHash.set(await hmac(env, "token", token), token);
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM reports
+     WHERE status = 'published' AND token_hash IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(JSON.stringify([...byHash.keys()]))
+    .all<ReportRow>();
+  return json(200, {
+    reports: results.map((row) => ({
+      token: byHash.get(row.token_hash!)!,
+      ...describe(env, row),
+      state: row.issue_state,
+    })),
+  });
+}
+
+/**
+ * Forgets who may ask about a report. The rest of the record stays for up to
+ * 30 days, so sending abuse and tapping Remove does not avoid a block.
+ */
+export async function handleDelete(request: Request, env: Env): Promise<Response> {
+  const token = parseToken(object(await readJson(request)).token);
+  await countRequest(request, env);
+  await env.DB.prepare(
+    "UPDATE reports SET token_hash = NULL, removed_at = ? WHERE token_hash = ?",
+  )
+    .bind(now(), await hmac(env, "token", token))
+    .run();
+  return new Response(null, { status: 204, headers: cors });
+}

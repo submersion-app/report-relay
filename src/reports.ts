@@ -16,6 +16,7 @@ export interface ReportRow {
   is_comment: number;
   status: "pending" | "published";
   issue_state: "open" | "closed";
+  /** When it was last sent. */
   created_at: number;
   updated_at: number;
   checked_at: number;
@@ -173,8 +174,9 @@ async function writePending(
           time,
         )
       : env.DB.prepare(
-          `UPDATE reports SET text_hash = ?, kind = ?, issue_number = ?, is_comment = ?, updated_at = ?
-           WHERE report_id = ? AND status = 'pending'`,
+          `UPDATE reports SET text_hash = ?1, kind = ?2, issue_number = ?3, is_comment = ?4,
+             created_at = ?5, updated_at = ?5, checked_at = 0
+           WHERE report_id = ?6 AND status = 'pending'`,
         ).bind(report.textHash, report.kind, issue, isComment, time, report.reportId);
   return (await statement.run()).meta.changes > 0;
 }

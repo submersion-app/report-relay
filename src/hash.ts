@@ -10,13 +10,23 @@ export async function hmac(
   purpose: "token" | "installation" | "address",
   value: string,
 ): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
+  if (!env.HASH_KEY) throw new Error("HASH_KEY is not set");
+  if (cached?.secret !== env.HASH_KEY) {
+    cached = { secret: env.HASH_KEY, key: await hmacKey(env.HASH_KEY, "sign") };
+  }
+  const bytes = new TextEncoder().encode(`${purpose}:${value}`);
+  return toHex(await crypto.subtle.sign("HMAC", cached.key, bytes));
+}
+
+// A status request hashes up to 100 tokens.
+let cached: { secret: string; key: CryptoKey } | undefined;
+
+export function hmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
     "raw",
-    encoder.encode(env.HASH_KEY),
+    new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"],
+    [usage],
   );
-  return toHex(await crypto.subtle.sign("HMAC", key, encoder.encode(`${purpose}:${value}`)));
 }
