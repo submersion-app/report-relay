@@ -23,6 +23,8 @@ const base64 = btoa(String.fromCharCode(...new Uint8Array(der)));
 export const publicKey = keys.publicKey;
 export const testEnv: Env = {
   ...(env as unknown as Env),
+  // Not from wrangler.toml: that names whichever repository is being served.
+  GITHUB_REPOSITORY: "submersion-app/submersion",
   GITHUB_APP_ID: "77",
   GITHUB_APP_SLUG: "relay",
   GITHUB_INSTALLATION_ID: "88",

@@ -18,11 +18,11 @@ crons = ["5 * * * *", "35 3 * * *", "35 4 * * *"]
 enabled = false
 
 [vars]
-GITHUB_REPOSITORY = "submersion-app/submersion"
+GITHUB_REPOSITORY = "submersion-app/report-relay-scratch"
 # Filled in during setup, see docs/setup.md. None of these is a secret.
-GITHUB_APP_ID = ""
-GITHUB_APP_SLUG = ""
-GITHUB_INSTALLATION_ID = ""
+GITHUB_APP_ID = "6373438"
+GITHUB_APP_SLUG = "submersion-reports"
+GITHUB_INSTALLATION_ID = "196829121"
 REPORTS_PER_INSTALLATION = "5"
 REPORTS_PER_ADDRESS = "10"
 REQUESTS_PER_ADDRESS = "100"
