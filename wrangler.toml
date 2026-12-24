@@ -31,5 +31,5 @@ REQUESTS_PER_ADDRESS = "100"
 # database_id comes from `wrangler d1 create`, see docs/setup.md.
 binding = "DB"
 database_name = "report-relay"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "9ad5cc62-d56c-4024-b26a-8c78ef0b3456"
 migrations_dir = "migrations"
