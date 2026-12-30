@@ -33,16 +33,20 @@ export async function handleStatus(request: Request, env: Env): Promise<Response
 }
 
 /**
- * Forgets who may ask about a report. The rest of the record stays for up to
+ * Forgets who may ask about a report, and deletes its log. The rest of the record stays for up to
  * 30 days, so sending abuse and tapping Remove does not avoid a block.
  */
 export async function handleDelete(request: Request, env: Env): Promise<Response> {
   await countRequest(request, env);
   const token = parseToken(object(await readJson(request)).token);
-  await env.DB.prepare(
-    "UPDATE reports SET token_hash = NULL, removed_at = ? WHERE token_hash = ?",
-  )
-    .bind(now(), await hmac(env, "token", token))
-    .run();
+  const tokenHash = await hmac(env, "token", token);
+  await env.DB.batch([
+    env.DB.prepare(
+      "DELETE FROM logs WHERE report_id IN (SELECT report_id FROM reports WHERE token_hash = ?)",
+    ).bind(tokenHash),
+    env.DB.prepare(
+      "UPDATE reports SET token_hash = NULL, removed_at = ? WHERE token_hash = ?",
+    ).bind(now(), tokenHash),
+  ]);
   return new Response(null, { status: 204, headers: cors });
 }

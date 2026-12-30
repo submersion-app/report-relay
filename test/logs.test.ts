@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { forgetToken } from "../src/github";
 import { FakeGitHub } from "./fake_github";
-import { advance, answer, call, fakeLog, post, rows, sendBody, testEnv } from "./support";
+import { advance, answer, call, DAY, fakeLog, night, post, rows, sendBody, testEnv } from "./support";
 
 let fake: FakeGitHub;
 beforeEach(() => {
@@ -111,4 +111,52 @@ test("no log is taken once they fill the space, but a report without one is", as
 test("a report without a log needs no table for logs", async () => {
   await testEnv.DB.prepare("DROP TABLE logs").run();
   expect(await send(await sendBody())).toMatchObject(published);
+});
+
+test("adding up the sizes reads no log", async () => {
+  const plan = await testEnv.DB.prepare(
+    "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(size), 0) AS used FROM logs WHERE report_id <> ?",
+  ).bind("x").all<{ detail: string }>();
+  expect(plan.results.map((step) => step.detail).join()).toContain("COVERING INDEX logs_age");
+});
+
+test("a log goes 90 days after sending, not after 89, and its record stays", async () => {
+  await send(await sendBody({ log: fakeLog() }));
+  advance(89 * DAY);
+  await night();
+  expect(await logs()).toHaveLength(1);
+  advance(DAY);
+  await night();
+  expect(await logs()).toEqual([]);
+  expect(await rows("reports")).toHaveLength(1);
+});
+
+test("Remove deletes the log at once, and no other", async () => {
+  const body = await sendBody({ log: fakeLog() });
+  const other = await sendBody({ log: fakeLog() });
+  await send(body);
+  await send(other);
+  expect((await call(post("/v1/reports/delete", { token: body.token }))).status).toBe(204);
+  expect(await logs()).toMatchObject([{ report_id: other.reportId }]);
+  expect(await rows("reports")).toHaveLength(2);
+});
+
+test("a log goes with the record of a closed issue", async () => {
+  await send(await sendBody({ log: fakeLog() }));
+  fake.issues[0]!.state = "closed";
+  await night();
+  advance(29 * DAY);
+  await night();
+  expect(await logs()).toHaveLength(1);
+  advance(DAY);
+  await night();
+  expect([await rows("reports"), await logs()]).toEqual([[], []]);
+});
+
+test("the log of a report GitHub never got goes with it", async () => {
+  fake.before = (method, path) => (isCreate(method, path) ? new Response("{}", { status: 502 }) : undefined);
+  await send(await sendBody({ log: fakeLog() }));
+  advance(31 * DAY);
+  await night();
+  expect([await rows("reports"), await logs()]).toEqual([[], []]);
 });

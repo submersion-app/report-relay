@@ -5,6 +5,8 @@ import { lookUp, markPublished, type ReportRow } from "./reports";
 
 const day = 86400;
 const retentionSeconds = 30 * day;
+/** The longest a log is kept. Most go sooner, with their report's record. */
+const logRetentionSeconds = 90 * day;
 
 // The free plan allows 50 requests and 50 database queries in one run.
 const maxCalls = 40;
@@ -35,12 +37,14 @@ export async function runDaily(env: Env): Promise<void> {
  * still saves its record, and on its own, so that nothing can hold it up.
  */
 export async function deleteExpired(env: Env): Promise<void> {
-  await env.DB.prepare(
-    `DELETE FROM reports WHERE closed_at <= ?1 OR removed_at <= ?1
-       OR (status = 'pending' AND created_at <= ?1)`,
-  )
-    .bind(now() - retentionSeconds)
-    .run();
+  const time = now();
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM reports WHERE closed_at <= ?1 OR removed_at <= ?1
+         OR (status = 'pending' AND created_at <= ?1)`,
+    ).bind(time - retentionSeconds),
+    env.DB.prepare("DELETE FROM logs WHERE created_at <= ?").bind(time - logRetentionSeconds),
+  ]);
 }
 
 /** Finds out what became of sends whose answer never came. */
