@@ -110,3 +110,31 @@ Set `GITHUB_REPOSITORY` to `submersion-app/submersion`, commit it and run
 
 If the repository is ever renamed or moved, change `GITHUB_REPOSITORY` too. Until
 then the relay publishes nothing.
+
+## 9. Debug logs
+
+The app offers to send a log once it has a public key. Create the pair on the
+machine that is to read logs:
+
+```bash
+npm run log-key
+```
+
+It prints the public key, which is not a secret, and the path of the file with the
+private one. Keep a copy of that file in a password manager: nobody can recover the
+logs without it. Another maintainer creates their own pair, and the app seals each
+log for all the public keys it has.
+
+Add the public key to `maintainerLogKeys` in the app. Then try it, with the relay
+pointed at a repository where a test issue does no harm:
+
+```bash
+npm run send-test -- https://report.submersion.app --log
+```
+
+- [ ] The issue says that a log was sent, and does not show it.
+- [ ] The `npm run log` command that the script prints shows the log.
+- [ ] After `/v1/reports/delete` with the printed token, it says there is none.
+
+To retire a key, remove it from the app, and keep the file for 90 days after the
+last app version that had it is out of use.
