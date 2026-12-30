@@ -3,6 +3,7 @@ import { GitHub, GitHubRefused, publicUrl, type Posted } from "./github";
 import { hmac } from "./hash";
 import { json, now, readJson, RelayError, type Env } from "./http";
 import { checkLimits, countRequest, giveBack } from "./limits";
+import { checkLog, logStatement } from "./logs";
 import { parseReport, type Report } from "./validate";
 
 export interface ReportRow {
@@ -76,6 +77,7 @@ export async function handleSend(request: Request, env: Env): Promise<Response> 
   let mayBePublic = false;
   try {
     const { target } = report;
+    if (report.log !== null) await checkLog(env, report.reportId, report.log);
     if (target.type === "comment") {
       const issue = await github.getIssue(target.issueNumber);
       if (issue === "gone" || !issue.takesComments) throw new RelayError("target_closed");
@@ -185,7 +187,14 @@ async function writePending(
              created_at = ?5, updated_at = ?5, checked_at = 0
            WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7`,
         ).bind(report.textHash, report.kind, issue, isComment, time, report.reportId, turn);
-  return (await statement.run()).meta.changes > 0 ? time : null;
+  const { reportId, log } = report;
+  // Only a record that was there before can have a log to take away.
+  const statements =
+    log === null && turn === null
+      ? [statement]
+      : [statement, logStatement(env, { reportId, tokenHash, time, log })];
+  const [written] = await env.DB.batch(statements);
+  return written!.meta.changes > 0 ? time : null;
 }
 
 async function post(

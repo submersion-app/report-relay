@@ -9,6 +9,10 @@ export interface Env {
   REPORTS_PER_INSTALLATION: string;
   REPORTS_PER_ADDRESS: string;
   REQUESTS_PER_ADDRESS: string;
+  /** The largest sealed log, in bytes. */
+  LOG_BYTES: string;
+  /** What all logs together may take up in the database, in bytes. */
+  LOG_STORAGE_BYTES: string;
   /** Secret: the App's private key as PKCS #8 PEM. */
   GITHUB_APP_KEY: string;
   /** Secret: signs what GitHub sends to the webhook. */
@@ -22,6 +26,7 @@ const statuses = {
   blocked: 403,
   text_mismatch: 409,
   target_closed: 409,
+  log_refused: 413,
   rate_limited: 429,
   github_unavailable: 503,
 } as const;
