@@ -24,12 +24,15 @@ export interface ReportRow {
   removed_at: number | null;
 }
 
+/** Room for a report and a sealed log in base64. */
+const maxRequest = 1024 * 1024;
+
 /** How long a send may still be on its way to GitHub. */
 const pendingSeconds = 60;
 
 export async function handleSend(request: Request, env: Env): Promise<Response> {
   const addressHash = await countRequest(request, env);
-  const report = parseReport(await readJson(request));
+  const report = parseReport(await readJson(request, maxRequest));
   const text = await formatReport(report);
   if (text.hash !== report.textHash) throw new RelayError("text_mismatch");
 

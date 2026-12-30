@@ -11,11 +11,19 @@ export interface Report extends ReportText {
   installationId: string;
   textHash: string;
   target: Target;
+  /** The sealed debug log in base64, which only the maintainers can open. */
+  log: string | null;
 }
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const hex64 = /^[0-9a-f]{64}$/;
 const username = /^[A-Za-z0-9](?:-?[A-Za-z0-9])*$/;
+
+const base64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** How the base64 of a sealed log starts: `SLG1`, its format and version. */
+const logStart = "U0xHM";
+/** The parts of a sealed log other than its text, for one recipient. */
+const minLog = 4 * Math.ceil((4 + 32 + 1 + 68 + 12 + 16) / 3);
 
 /** GitHub takes 65536 characters; a comment also carries the title. */
 const maxBody = 64000;
@@ -24,10 +32,12 @@ type Fields = Record<string, unknown>;
 
 export function parseReport(json: unknown): Report {
   const body = object(json);
-  if (body.formatVersion !== 1) throw new RelayError("invalid", "formatVersion");
+  const version = body.formatVersion;
+  if (version !== 1 && version !== 2) throw new RelayError("invalid", "formatVersion");
   const kind = body.kind;
   if (kind !== "bug" && kind !== "change") throw new RelayError("invalid", "kind");
   const environment = object(body.environment, "environment");
+  const log = parseLog(body.log, version === 2, kind);
   const report: Report = {
     kind,
     reportId: matching(body, "reportId", uuid),
@@ -45,6 +55,8 @@ export function parseReport(json: unknown): Report {
       osVersion: text(environment.osVersion, 100, "environment"),
     },
     target: target(body.target),
+    log,
+    hasLog: log !== null,
   };
   if (oneLine(report.title) === "") throw new RelayError("invalid", "title");
   if (clean(report.description) === "") throw new RelayError("invalid", "description");
@@ -55,6 +67,23 @@ export function parseReport(json: unknown): Report {
   }
   if (buildText(report).body.length > maxBody) throw new RelayError("invalid", "description");
   return report;
+}
+
+/** Checks the shape only: decoding would cost most of a request's time. */
+function parseLog(value: unknown, isExpected: boolean, kind: Report["kind"]): string | null {
+  if (!isExpected && value === undefined) return null;
+  if (
+    !isExpected ||
+    kind !== "bug" ||
+    typeof value !== "string" ||
+    value.length < minLog ||
+    value.length % 4 !== 0 ||
+    !value.startsWith(logStart) ||
+    !base64.test(value)
+  ) {
+    throw new RelayError("invalid", "log");
+  }
+  return value;
 }
 
 export function parseToken(value: unknown): string {

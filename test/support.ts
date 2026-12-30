@@ -85,11 +85,18 @@ export async function sendBody(changes: Partial<Report> = {}) {
     environment: { appVersion: "1.8.9.10192", platform: "android", osVersion: "16" },
     textHash: "",
     target: { type: "undecided" },
+    log: null,
     ...changes,
   };
-  const textHash = changes.textHash ?? (await formatReport(report)).hash;
-  return { formatVersion: 1, ...report, textHash };
+  const textHash = changes.textHash ?? (await formatReport({ ...report, hasLog: report.log !== null })).hash;
+  const { log, ...fields } = report;
+  return log === null
+    ? { formatVersion: 1, ...fields, textHash }
+    : { formatVersion: 2, ...fields, log, textHash };
 }
+
+/** Looks like a sealed log of [length] base64 characters. */
+export const fakeLog = (length = 400, fill = "A"): string => "U0xHMQ".padEnd(length, fill);
 
 export async function answer(response: Response): Promise<[number, unknown]> {
   const text = await response.text();

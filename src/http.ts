@@ -71,8 +71,8 @@ export async function readText(request: Request, limit: number): Promise<string>
   return new TextDecoder().decode(bytes);
 }
 
-export async function readJson(request: Request): Promise<unknown> {
-  const text = await readText(request, 128 * 1024);
+export async function readJson(request: Request, limit = 128 * 1024): Promise<unknown> {
+  const text = await readText(request, limit);
   try {
     return JSON.parse(text);
   } catch {

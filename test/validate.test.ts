@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { RelayError } from "../src/http";
 import { parseReport, type Report } from "../src/validate";
-import { sendBody } from "./support";
+import { fakeLog, sendBody } from "./support";
 
 async function problem(changes: Record<string, unknown>): Promise<string | undefined | null> {
   const body = { ...(await sendBody()), ...changes };
@@ -63,7 +63,7 @@ test("a user name follows GitHub's rule", async () => {
 
 test("refuses unknown versions, IDs and targets", async () => {
   for (const changes of [
-    { formatVersion: 2 },
+    { formatVersion: 3 },
     { formatVersion: "1" },
     { reportId: "x" },
     { token: "a".repeat(63) },
@@ -91,4 +91,27 @@ test("environment fields hold at most 100 code points", async () => {
 // Escaping makes `<` four characters, and GitHub takes 65536 in all.
 test("text that GitHub would refuse as too long is refused here", async () => {
   expect(await problem({ description: "&".repeat(10000), expected: "&".repeat(2000), steps: Array(20).fill("&".repeat(500)) })).toBe("description");
+});
+
+test("a log and format 2 need each other", async () => {
+  const withLog = parseReport(await sendBody({ log: fakeLog() }));
+  expect([withLog.log, withLog.hasLog]).toEqual([fakeLog(), true]);
+  const without = parseReport(await sendBody());
+  expect([without.log, without.hasLog]).toEqual([null, false]);
+
+  expect(await problem({ formatVersion: 2 })).toBe("log");
+  expect(await problem({ formatVersion: 1, log: fakeLog() })).toBe("log");
+  expect(await problem({ formatVersion: 3, log: fakeLog() })).toBe("formatVersion");
+});
+
+test("a change request has no log", async () => {
+  expect(await problem({ formatVersion: 2, kind: "change", steps: [], expected: "", log: fakeLog() })).toBe("log");
+});
+
+test("a log is the base64 of something sealed", async () => {
+  const start = fakeLog(396);
+  for (const log of [7, null, "", fakeLog(401), `${start}-_-_`, `BBBB${start}`, `${start}=AAA`, `${start}A===`]) {
+    expect(await problem({ formatVersion: 2, log }), String(log).slice(-8)).toBe("log");
+  }
+  expect(await problem({ formatVersion: 2, log: fakeLog(700_000) })).toBeNull();
 });
