@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { clean, formatReport, reportReference } from "../src/format";
-import cases from "./fixtures/format_v1.json";
+import v1 from "./fixtures/format_v1.json";
+import v2 from "./fixtures/format_v2.json";
 
-// The app builds the preview from the same file.
-for (const item of cases) {
+// The app builds the preview from the same files.
+for (const item of [...v1, ...v2]) {
   test(`builds the app's text: ${item.name}`, async () => {
     const built = await formatReport({
       ...item.input,

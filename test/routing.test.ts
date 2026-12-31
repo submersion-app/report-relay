@@ -28,8 +28,15 @@ test("any origin may call, without credentials", async () => {
   expect(refused.headers.get("access-control-allow-origin")).toBe("*");
 });
 
-test("a body over 128 KB is refused, whatever its length header says", async () => {
-  const large = JSON.stringify({ title: "x".repeat(128 * 1024) });
+test("a body is limited, to 1 MB where a log may be in it", async () => {
+  const status = JSON.stringify({ tokens: "x".repeat(128 * 1024) });
+  expect(await answer(await call(post("/v1/reports/status", status)))).toEqual([400, { error: "invalid" }]);
+  const report = JSON.stringify({ title: "x".repeat(900 * 1024) });
+  expect(await answer(await call(post("/v1/reports", report)))).toEqual([400, { error: "invalid", field: "formatVersion" }]);
+});
+
+test("a body over the limit is refused, whatever its length header says", async () => {
+  const large = JSON.stringify({ title: "x".repeat(1024 * 1024) });
   expect(await answer(await call(post("/v1/reports", large)))).toEqual([400, { error: "invalid" }]);
 
   const { readable, writable } = new TransformStream<Uint8Array>();

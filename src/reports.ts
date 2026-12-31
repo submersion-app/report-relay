@@ -2,7 +2,8 @@ import { formatReport, reportReference } from "./format";
 import { GitHub, GitHubRefused, publicUrl, type Posted } from "./github";
 import { hmac } from "./hash";
 import { json, now, readJson, RelayError, type Env } from "./http";
-import { checkLimits, countRequest, giveBack } from "./limits";
+import { checkLimits, countRequest, giveBack, isRemovedSql } from "./limits";
+import { checkLog, hasRoomSql, logStatement } from "./logs";
 import { parseReport, type Report } from "./validate";
 
 export interface ReportRow {
@@ -24,21 +25,28 @@ export interface ReportRow {
   removed_at: number | null;
 }
 
+/** Room for a report and a sealed log in base64. */
+const maxRequest = 1024 * 1024;
+
 /** How long a send may still be on its way to GitHub. */
 const pendingSeconds = 60;
 
 export async function handleSend(request: Request, env: Env): Promise<Response> {
   const addressHash = await countRequest(request, env);
-  const report = parseReport(await readJson(request));
+  const report = parseReport(await readJson(request, maxRequest));
   const text = await formatReport(report);
   if (text.hash !== report.textHash) throw new RelayError("text_mismatch");
 
   const tokenHash = await hmac(env, "token", report.token);
   const installationHash = await hmac(env, "installation", report.installationId);
-  const block = await env.DB.prepare("SELECT 1 FROM blocks WHERE installation_hash = ?")
-    .bind(installationHash)
-    .first();
-  if (block !== null) throw new RelayError("blocked");
+  const { blocked, removed } = (await env.DB.prepare(
+    `SELECT EXISTS (SELECT 1 FROM blocks WHERE installation_hash = ?1) AS blocked,
+       ${isRemovedSql} AS removed`,
+  )
+    .bind(installationHash, tokenHash)
+    .first<{ blocked: number; removed: number }>())!;
+  if (blocked === 1) throw new RelayError("blocked");
+  if (removed === 1) throw new RelayError("invalid", "token");
 
   const github = new GitHub(env);
   const row = await env.DB.prepare("SELECT * FROM reports WHERE report_id = ?")
@@ -73,6 +81,7 @@ export async function handleSend(request: Request, env: Env): Promise<Response> 
   let mayBePublic = false;
   try {
     const { target } = report;
+    if (report.log !== null) await checkLog(env, report.reportId, report.log);
     if (target.type === "comment") {
       const issue = await github.getIssue(target.issueNumber);
       if (issue === "gone" || !issue.takesComments) throw new RelayError("target_closed");
@@ -88,7 +97,7 @@ export async function handleSend(request: Request, env: Env): Promise<Response> 
       }
     }
     turn = await writePending(env, report, turn, tokenHash, installationHash);
-    // Another request with the same report came first.
+    // Another request with the same report came first, or a Remove did.
     if (turn === null) throw new RelayError("github_unavailable");
     mayBePublic = true;
     const posted = await post(github, report, text);
@@ -150,7 +159,11 @@ export async function markPublished(env: Env, reportId: string, posted: Posted):
     .run();
 }
 
-/** Records the send before GitHub hears of it. Null when another one did. */
+/**
+ * Records the send before GitHub hears of it, together with its log. Null when
+ * another one did, or when the report was removed meanwhile. Throws when other
+ * logs have taken the space since [checkLog].
+ */
 async function writePending(
   env: Env,
   report: Report,
@@ -161,14 +174,18 @@ async function writePending(
   const time = now();
   const issue = report.target.type === "comment" ? report.target.issueNumber : null;
   const isComment = issue === null ? 0 : 1;
+  const { reportId, log } = report;
+  const space = log === null ? [] : [log.length, Number(env.LOG_STORAGE_BYTES)];
   const statement =
     turn === null
       ? env.DB.prepare(
           `INSERT INTO reports (report_id, token_hash, installation_hash, text_hash, kind,
              issue_number, is_comment, status, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?8) ON CONFLICT DO NOTHING`,
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?8 WHERE NOT ${isRemovedSql}
+             ${log === null ? "" : `AND ${hasRoomSql("?1")}`}
+           ON CONFLICT DO NOTHING`,
         ).bind(
-          report.reportId,
+          reportId,
           tokenHash,
           installationHash,
           report.textHash,
@@ -176,13 +193,38 @@ async function writePending(
           issue,
           isComment,
           time,
+          ...space,
         )
       : env.DB.prepare(
           `UPDATE reports SET text_hash = ?1, kind = ?2, issue_number = ?3, is_comment = ?4,
              created_at = ?5, updated_at = ?5, checked_at = 0
-           WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7`,
-        ).bind(report.textHash, report.kind, issue, isComment, time, report.reportId, turn);
-  return (await statement.run()).meta.changes > 0 ? time : null;
+           WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7 AND token_hash = ?8
+             ${log === null ? "" : `AND ${hasRoomSql("?6")}`}`,
+        ).bind(
+          report.textHash,
+          report.kind,
+          issue,
+          isComment,
+          time,
+          reportId,
+          turn,
+          tokenHash,
+          ...space,
+        );
+  // Only a record that was there before can have a log to take away.
+  const statements =
+    log === null && turn === null
+      ? [statement]
+      : [statement, logStatement(env, { reportId, time, log })];
+  const [written] = await env.DB.batch(statements);
+  if (written!.meta.changes > 0) return time;
+  const other = await env.DB.prepare(
+    "SELECT 1 FROM reports WHERE report_id = ?1 AND updated_at IS NOT ?2",
+  )
+    .bind(reportId, turn)
+    .first();
+  if (other === null && log !== null) await checkLog(env, reportId, log);
+  return null;
 }
 
 async function post(

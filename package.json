@@ -8,6 +8,8 @@
     "check": "tsc --noEmit",
     "deploy": "wrangler deploy",
     "block": "node scripts/block.ts",
+    "log": "node scripts/log.ts",
+    "log-key": "node scripts/log-key.ts",
     "send-test": "node scripts/send-test.ts"
   },
   "devDependencies": {

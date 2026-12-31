@@ -1,7 +1,7 @@
 /**
  * The public text of a report. The app builds the same text for its preview,
- * and test/fixtures/format_v1.json holds both to it. A change to the output
- * needs a new format version in both.
+ * and test/fixtures holds both to it. A change to the output needs a new format
+ * version in both. Version 2 is version 1 with the line about a log.
  */
 
 export interface ReportText {
@@ -12,6 +12,8 @@ export interface ReportText {
   expected: string;
   githubUsername: string;
   reportId: string;
+  /** Whether a debug log goes with the report, which the text then says. */
+  hasLog?: boolean;
   environment: { appVersion: string; platform: string; osVersion: string };
 }
 
@@ -49,12 +51,9 @@ export function buildText(report: ReportText): { title: string; body: string } {
     parts.push(section("Steps to reproduce", numbered.join("\n")));
   }
   if (isBug && expected !== "") parts.push(section("Expected behavior", expected));
-  parts.push(
-    section(
-      "Environment",
-      `${oneLine(`Submersion ${appVersion}`)}\n${oneLine(`${platform} ${osVersion}`)}`,
-    ),
-  );
+  const lines = [oneLine(`Submersion ${appVersion}`), oneLine(`${platform} ${osVersion}`)];
+  if (report.hasLog) lines.push("Debug log: sent privately to the maintainers");
+  parts.push(section("Environment", lines.join("\n")));
   let footer = reportFooter(reportReference(report.reportId));
   const username = report.githubUsername.trim().replace(/^@/, "");
   if (username !== "") footer += `\nGitHub user: @${username}`;

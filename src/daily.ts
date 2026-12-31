@@ -1,6 +1,7 @@
 import { blockOpenersSql, unblockOpenersSql } from "./blocks";
 import { blockedLabel, GitHub, type Issue } from "./github";
 import { now, type Env } from "./http";
+import { logRetentionSeconds } from "./logs";
 import { lookUp, markPublished, type ReportRow } from "./reports";
 
 const day = 86400;
@@ -12,9 +13,14 @@ const maxLookups = 5;
 /** Issues between two saves, so a run that is cut short keeps its progress. */
 const chunk = 10;
 
-/** Runs hourly so that no hash of an address outlives 24 hours. */
+/** Runs hourly so that no hash of an address outlives 24 hours, and no log 90 days. */
 export async function runHourly(env: Env): Promise<void> {
-  await env.DB.prepare("DELETE FROM rate_counts WHERE expires_at <= ?").bind(now()).run();
+  const time = now();
+  await env.DB.prepare("DELETE FROM rate_counts WHERE expires_at <= ?").bind(time).run();
+  // An hour early, because the next run may be the first one past the limit.
+  await env.DB.prepare("DELETE FROM logs WHERE created_at <= ?")
+    .bind(time - logRetentionSeconds + 3600)
+    .run();
 }
 
 /** Compares the records with GitHub, for webhooks and answers that got lost. */

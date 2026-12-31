@@ -8,7 +8,7 @@ preview_urls = false
 pattern = "report.submersion.app"
 custom_domain = true
 
-# Hourly: expired counters. Then the comparison with GitHub, and an hour later
+# Hourly: expired counters and logs. Then the comparison with GitHub, and an hour later
 # the deletion of old records. src/index.ts tells them apart by these times.
 [triggers]
 crons = ["5 * * * *", "35 3 * * *", "35 4 * * *"]
@@ -26,6 +26,9 @@ GITHUB_INSTALLATION_ID = "196829121"
 REPORTS_PER_INSTALLATION = "5"
 REPORTS_PER_ADDRESS = "10"
 REQUESTS_PER_ADDRESS = "100"
+LOG_BYTES = "524288"
+# The free plan's database holds 500 MB.
+LOG_STORAGE_BYTES = "300000000"
 
 [[d1_databases]]
 # database_id comes from `wrangler d1 create`, see docs/setup.md.
