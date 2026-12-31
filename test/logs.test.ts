@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { runHourly } from "../src/daily";
 import { forgetToken } from "../src/github";
 import { FakeGitHub } from "./fake_github";
 import { advance, answer, call, DAY, fakeLog, night, post, rows, sendBody, testEnv } from "./support";
@@ -16,6 +17,10 @@ const refused = [413, { error: "log_refused" }];
 const isCreate = (method: string, path: string) => method === "POST" && path.endsWith("/issues");
 const creates = () => fake.count("POST", /\/issues$/);
 const logs = () => rows("logs");
+/** Removes the report while the relay asks GitHub for the user name. */
+const removeDuring = (token: string) => async (_: string, path: string) => {
+  if (path.startsWith("/users/")) await call(post("/v1/reports/delete", { token }));
+};
 
 test("stores the log once and says so in the issue", async () => {
   const body = await sendBody({ log: fakeLog() });
@@ -139,6 +144,52 @@ test("Remove deletes the log at once, and no other", async () => {
   expect((await call(post("/v1/reports/delete", { token: body.token }))).status).toBe(204);
   expect(await logs()).toMatchObject([{ report_id: other.reportId }]);
   expect(await rows("reports")).toHaveLength(2);
+});
+
+test("Remove stops a send that is still uploading", async () => {
+  const body = await sendBody({ log: fakeLog(), target: { type: "new" } });
+  const { readable, writable } = new TransformStream<Uint8Array>();
+  const headers = { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" };
+  const sending = call(new Request("https://relay.test/v1/reports", { method: "POST", headers, body: readable }));
+  const writer = writable.getWriter();
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  await writer.write(bytes.slice(0, 200));
+  expect((await call(post("/v1/reports/delete", { token: body.token }))).status).toBe(204);
+  await writer.write(bytes.slice(200));
+  await writer.close();
+
+  expect(await answer(await sending)).toEqual([400, { error: "invalid", field: "token" }]);
+  expect([creates(), await rows("reports"), await logs()]).toEqual([0, [], []]);
+});
+
+test("Remove stops a send that has not been recorded yet, and gives its place back", async () => {
+  const body = await sendBody({ log: fakeLog(), githubUsername: "octo-cat", target: { type: "new" } });
+  fake.delay = removeDuring(body.token);
+  expect(await send(body)).toEqual([503, { error: "github_unavailable" }]);
+  expect([creates(), await rows("reports"), await logs()]).toEqual([0, [], []]);
+  const places = (await rows("rate_counts")).filter((row) => String(row.bucket).startsWith("reports"));
+  expect(places.map((row) => row.count)).toEqual([0, 0]);
+});
+
+test("Remove stops a retry of a send whose answer was lost", async () => {
+  fake.before = (method, path) => (isCreate(method, path) ? new Response("{}", { status: 502 }) : undefined);
+  const body = await sendBody({ log: fakeLog(), githubUsername: "octo-cat", target: { type: "new" } });
+  await send(body);
+  advance(61);
+  const before = creates();
+  fake.before = undefined;
+  fake.delay = removeDuring(body.token);
+  expect(await send(body)).toEqual([503, { error: "github_unavailable" }]);
+  expect(creates()).toBe(before);
+  expect(await logs()).toEqual([]);
+});
+
+test("a removed token is forgotten within a day", async () => {
+  await call(post("/v1/reports/delete", { token: "a".repeat(64) }));
+  expect((await rows("rate_counts")).map((row) => row.bucket).sort()).toEqual(["removed", "requests"]);
+  advance(DAY);
+  await runHourly(testEnv);
+  expect(await rows("rate_counts")).toEqual([]);
 });
 
 test("a log goes with the record of a closed issue", async () => {

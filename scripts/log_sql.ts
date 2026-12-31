@@ -15,6 +15,16 @@ export function findLogsSql(target: string): string {
     FROM logs JOIN reports USING (report_id) WHERE ${where} ORDER BY sent_at`;
 }
 
+/** What to say when [target] has no log. */
+export function noLogMessage(target: string): string {
+  if (/^R-/i.test(target)) return "No log: none was sent, or it was deleted.";
+  return [
+    "No log is linked to this issue. If it says that one was sent, try the reference",
+    "at the end of the report (R-...): after a lost answer from GitHub it takes the",
+    "relay up to two days to link them. Otherwise the log was deleted.",
+  ].join("\n");
+}
+
 export function readLogSql(reportId: string): string {
   if (!/^[0-9a-f-]{36}$/.test(reportId)) throw new Error("Not a report ID");
   return `SELECT body FROM logs WHERE report_id = '${reportId}'`;

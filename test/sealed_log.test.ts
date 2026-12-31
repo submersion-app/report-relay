@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { findLogsSql, readLogSql } from "../scripts/log_sql";
+import { outputPath } from "../scripts/log_output";
+import { findLogsSql, noLogMessage, readLogSql } from "../scripts/log_sql";
 import { newLogKey, NoKey, openLog, printable, sealLog } from "../scripts/sealed_log";
 import { parseReport } from "../src/validate";
 import fixture from "./fixtures/sealed_log_v1.json";
@@ -80,4 +81,26 @@ test("nothing else gets into a statement", () => {
     expect(() => findLogsSql(target), target).toThrow();
   }
   expect(() => readLogSql("' OR 1=1")).toThrow();
+});
+
+test("an issue number that finds no log points to the reference", () => {
+  for (const issue of ["7", "#7"]) expect(noLogMessage(issue)).toContain("reference");
+  expect(noLogMessage("R-1A2B3C4D5E6F")).toBe("No log: none was sent, or it was deleted.");
+});
+
+test("a log is saved where the command was typed, never into a checkout", () => {
+  // A worktree has a file there and a clone has a folder.
+  const checkouts = ["/home/me/relay/.git", "/home/me/app/.git"];
+  const save = (file: string, from: string) => outputPath(file, from, (path) => checkouts.includes(path));
+  expect(save("crash.txt", "/home/me/Downloads")).toBe("/home/me/Downloads/crash.txt");
+  expect(save("/tmp/crash.txt", "/home/me/relay")).toBe("/tmp/crash.txt");
+  expect(save("../crash.txt", "/home/me/relay")).toBe("/home/me/crash.txt");
+  for (const [file, from] of [
+    ["crash.txt", "/home/me/relay"],
+    ["crash.txt", "/home/me/relay/docs"],
+    ["../app/lib/crash.txt", "/home/me/relay"],
+    ["/home/me/app/crash.txt", "/home/me/Downloads"],
+  ] as const) {
+    expect(() => save(file, from), `${file} from ${from}`).toThrow("outside");
+  }
 });

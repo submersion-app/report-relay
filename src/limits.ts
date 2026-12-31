@@ -4,7 +4,7 @@ import { now, RelayError, type Env } from "./http";
 /** With the hourly cleanup, no hash of an address outlives 24 hours. */
 const windowSeconds = 23 * 3600;
 
-type Bucket = "requests" | "reports-address" | "reports-installation";
+type Bucket = "requests" | "reports-address" | "reports-installation" | "removed";
 
 /** Counts one request from the caller and returns the hash of its address. */
 export async function countRequest(request: Request, env: Env): Promise<string> {
@@ -66,6 +66,21 @@ async function add(env: Env, keys: [Bucket, string][]): Promise<number[]> {
   );
   return results.map((result) => result.results[0]!.count);
 }
+
+/**
+ * Remembers for a day that the report behind a token was removed. The send may
+ * still be uploading its log, and there is no record yet that would tell.
+ */
+export function rememberRemoval(env: Env, tokenHash: string): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO rate_counts (bucket, key_hash, count, expires_at) VALUES (?1, ?2, 1, ?3)
+     ON CONFLICT (bucket, key_hash) DO UPDATE SET expires_at = excluded.expires_at`,
+  ).bind("removed" satisfies Bucket, tokenHash, now() + windowSeconds);
+}
+
+/** Whether a report was removed lately. The parameter ?2 is the hash of its token. */
+export const isRemovedSql =
+  "EXISTS (SELECT 1 FROM rate_counts WHERE bucket = 'removed' AND key_hash = ?2)";
 
 /** The /64 of an IPv6 address, which one subscriber usually holds whole. */
 function network(address: string): string {

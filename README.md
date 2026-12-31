@@ -20,6 +20,7 @@ maintainers' keys, and the relay stores what it cannot read. The database holds:
 | Sealed debug log, its size and time | 90 days after sending, or sooner: at once when the report is removed in the app, and with its report's record |
 | Hash of the installation ID and the issue or comment number of a block | The block is lifted |
 | Counters by hash of the IP address or installation ID | Less than 24 hours |
+| Hash of a removed report's token, which stops a send still on its way | 24 hours at most |
 
 Hashes of tokens, installation IDs and IP addresses are keyed with a secret.
 Cloudflare can restore the database to an earlier time for 7 days on the free plan
@@ -49,12 +50,17 @@ An issue whose Environment says "Debug log: sent privately to the maintainers" h
 one. On a machine with the private key and access to the Cloudflare account:
 
 ```bash
-npm run log -- 6301 --out crash.txt
+npm run log -- 6301 --out ~/Downloads/crash.txt
 ```
 
-Without `--out` it prints the log. Where an issue has several, from comments, it
-lists their references to choose from. Delete saved copies when the issue is
-resolved, and never post a log or parts of it that could identify someone.
+Without `--out` it prints the log. With it, the file must be outside any git checkout,
+so that nobody commits it by mistake. Where an issue has several logs, from comments,
+it lists their references to choose from. If it finds none although the issue names
+one, use the reference at the end of the report, such as `R-1A2B3C4D5E6F`: when
+GitHub's answer got lost, the relay links log and issue up to two days later.
+
+Delete saved copies when the issue is resolved, and never post a log or parts of it
+that could identify someone.
 
 [docs/setup.md](docs/setup.md#9-debug-logs) describes the keys.
 

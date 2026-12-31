@@ -1,14 +1,15 @@
 /**
  * Opens the debug log that came with a report:
  *
- *   npm run log -- 6301                      by issue, comments included
- *   npm run log -- R-1A2B3C4D5E6F            by the report's reference
- *   npm run log -- 6301 --out crash.txt      into a new file instead
+ *   npm run log -- 6301                              by issue, comments included
+ *   npm run log -- R-1A2B3C4D5E6F                    by the report's reference
+ *   npm run log -- 6301 --out ~/Downloads/crash.txt  into a new file instead
  */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { readLogKeys } from "./log_keys.ts";
-import { findLogsSql, readLogSql } from "./log_sql.ts";
+import { outputPath } from "./log_output.ts";
+import { findLogsSql, noLogMessage, readLogSql } from "./log_sql.ts";
 import { openLog, printable } from "./sealed_log.ts";
 
 interface Found {
@@ -24,13 +25,17 @@ if (target === undefined || rest.length > 0 || (flag !== undefined && (flag !== 
 }
 
 let sql: string;
+let out: string | undefined;
 try {
   sql = findLogsSql(target);
+  // npm runs this in the package's folder and tells where it was typed.
+  const from = process.env.INIT_CWD ?? process.cwd();
+  if (file !== undefined) out = outputPath(file, from, existsSync);
 } catch (error) {
   fail((error as Error).message, 2);
 }
 const found = query<Found>(sql);
-if (found.length === 0) fail("No log: none was sent, or it was deleted.");
+if (found.length === 0) fail(noLogMessage(target));
 if (found.length > 1) {
   for (const { report_id, sent_at, size } of found) {
     const sent = new Date(sent_at * 1000).toISOString();
@@ -48,12 +53,12 @@ try {
 } catch (error) {
   fail(`Cannot open this log. ${(error as Error).message}`);
 }
-if (file === undefined) {
+if (out === undefined) {
   console.log(text);
 } else {
   // Only for this user, and never over a file that is there.
-  writeFileSync(file, text, { flag: "wx", mode: 0o600 });
-  console.log(`Saved ${file}. Delete it once the issue is resolved.`);
+  writeFileSync(out, text, { flag: "wx", mode: 0o600 });
+  console.log(`Saved ${out}. Delete it once the issue is resolved.`);
 }
 
 function reference(id: string): string {
