@@ -1,7 +1,12 @@
 // These statements go through a command line, which takes no parameters.
 
-/** The logs of an issue, its comments included, or of one report. */
-export function findLogsSql(target: string): string {
+const logRetentionSeconds = 90 * 86400;
+
+/**
+ * The logs of an issue, its comments included, or of one report. One that is
+ * past its 90 days at [now] is left out, should the cleanup be late.
+ */
+export function findLogsSql(target: string, now: number): string {
   const issue = /^#?([1-9]\d{0,17})$/.exec(target)?.[1];
   const reference = /^R-([0-9A-F]{12})$/i.exec(target)?.[1]?.toLowerCase();
   if (issue === undefined && reference === undefined) {
@@ -12,7 +17,8 @@ export function findLogsSql(target: string): string {
       ? `issue_number = ${issue}`
       : `replace(report_id, '-', '') LIKE '${reference}%'`;
   return `SELECT report_id, logs.created_at AS sent_at, size, issue_number
-    FROM logs JOIN reports USING (report_id) WHERE ${where} ORDER BY sent_at`;
+    FROM logs JOIN reports USING (report_id) WHERE ${where}
+      AND logs.created_at > ${now - logRetentionSeconds} ORDER BY sent_at`;
 }
 
 /** What to say when [target] has no log. */

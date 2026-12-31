@@ -1,12 +1,11 @@
 import { blockOpenersSql, unblockOpenersSql } from "./blocks";
 import { blockedLabel, GitHub, type Issue } from "./github";
 import { now, type Env } from "./http";
+import { logRetentionSeconds } from "./logs";
 import { lookUp, markPublished, type ReportRow } from "./reports";
 
 const day = 86400;
 const retentionSeconds = 30 * day;
-/** The longest a log is kept. Most go sooner, with their report's record. */
-const logRetentionSeconds = 90 * day;
 
 // The free plan allows 50 requests and 50 database queries in one run.
 const maxCalls = 40;
@@ -14,9 +13,14 @@ const maxLookups = 5;
 /** Issues between two saves, so a run that is cut short keeps its progress. */
 const chunk = 10;
 
-/** Runs hourly so that no hash of an address outlives 24 hours. */
+/** Runs hourly so that no hash of an address outlives 24 hours, and no log 90 days. */
 export async function runHourly(env: Env): Promise<void> {
-  await env.DB.prepare("DELETE FROM rate_counts WHERE expires_at <= ?").bind(now()).run();
+  const time = now();
+  await env.DB.prepare("DELETE FROM rate_counts WHERE expires_at <= ?").bind(time).run();
+  // An hour early, because the next run may be the first one past the limit.
+  await env.DB.prepare("DELETE FROM logs WHERE created_at <= ?")
+    .bind(time - logRetentionSeconds + 3600)
+    .run();
 }
 
 /** Compares the records with GitHub, for webhooks and answers that got lost. */
@@ -37,14 +41,12 @@ export async function runDaily(env: Env): Promise<void> {
  * still saves its record, and on its own, so that nothing can hold it up.
  */
 export async function deleteExpired(env: Env): Promise<void> {
-  const time = now();
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM reports WHERE closed_at <= ?1 OR removed_at <= ?1
-         OR (status = 'pending' AND created_at <= ?1)`,
-    ).bind(time - retentionSeconds),
-    env.DB.prepare("DELETE FROM logs WHERE created_at <= ?").bind(time - logRetentionSeconds),
-  ]);
+  await env.DB.prepare(
+    `DELETE FROM reports WHERE closed_at <= ?1 OR removed_at <= ?1
+       OR (status = 'pending' AND created_at <= ?1)`,
+  )
+    .bind(now() - retentionSeconds)
+    .run();
 }
 
 /** Finds out what became of sends whose answer never came. */

@@ -66,19 +66,23 @@ test("finds logs by issue or by reference", async () => {
     ).bind(report, issue).run();
     await testEnv.DB.prepare("INSERT INTO logs VALUES (?, 5, 3, 'abc')").bind(report).run();
   }
-  const find = async (target: string) =>
-    (await testEnv.DB.prepare(findLogsSql(target)).all<{ report_id: string }>()).results.map((row) => row.report_id);
+  const find = async (target: string, now = 6) =>
+    (await testEnv.DB.prepare(findLogsSql(target, now)).all<{ report_id: string }>()).results.map((row) => row.report_id);
   expect(await rows("logs")).toHaveLength(3);
   expect(await find("7")).toHaveLength(2);
   expect(await find("#8")).toHaveLength(1);
   expect(await find("R-1A2B3C4D5E6F")).toEqual([id]);
   expect(await find("r-1a2b3c4d5e6f")).toEqual([id]);
   expect((await testEnv.DB.prepare(readLogSql(id)).first())!.body).toBe("abc");
+
+  // The cleanup may be late, but nobody reads a log past its time.
+  expect(await find("7", 90 * 86400 + 4)).toHaveLength(2);
+  expect(await find("7", 90 * 86400 + 5)).toEqual([]);
 });
 
 test("nothing else gets into a statement", () => {
   for (const target of ["", "0", "7;", "7 OR 1=1", "R-1A2B", "R-1A2B3C4D5E6F'", "x"]) {
-    expect(() => findLogsSql(target), target).toThrow();
+    expect(() => findLogsSql(target, 0), target).toThrow();
   }
   expect(() => readLogSql("' OR 1=1")).toThrow();
 });
@@ -91,15 +95,24 @@ test("an issue number that finds no log points to the reference", () => {
 test("a log is saved where the command was typed, never into a checkout", () => {
   // A worktree has a file there and a clone has a folder.
   const checkouts = ["/home/me/relay/.git", "/home/me/app/.git"];
-  const save = (file: string, from: string) => outputPath(file, from, (path) => checkouts.includes(path));
+  const links: Record<string, string> = {
+    "/home/me/notes": "/home/me/relay/docs",
+    "/home/me/relay/out": "/home/me/Downloads",
+  };
+  const save = (file: string, from: string) =>
+    outputPath(file, from, (path) => checkouts.includes(path), (folder) => links[folder] ?? folder);
   expect(save("crash.txt", "/home/me/Downloads")).toBe("/home/me/Downloads/crash.txt");
   expect(save("/tmp/crash.txt", "/home/me/relay")).toBe("/tmp/crash.txt");
   expect(save("../crash.txt", "/home/me/relay")).toBe("/home/me/crash.txt");
+  // Where a link leads counts, not where it stands.
+  expect(save("out/crash.txt", "/home/me/relay")).toBe("/home/me/Downloads/crash.txt");
   for (const [file, from] of [
     ["crash.txt", "/home/me/relay"],
     ["crash.txt", "/home/me/relay/docs"],
     ["../app/lib/crash.txt", "/home/me/relay"],
     ["/home/me/app/crash.txt", "/home/me/Downloads"],
+    ["/home/me/notes/crash.txt", "/home/me/Downloads"],
+    ["crash.txt", "/home/me/notes"],
   ] as const) {
     expect(() => save(file, from), `${file} from ${from}`).toThrow("outside");
   }

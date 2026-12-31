@@ -17,7 +17,7 @@ maintainers' keys, and the relay stores what it cannot read. The database holds:
 | Data | Kept until |
 |---|---|
 | Report ID, hashes of its token, its text and the installation ID, issue or comment number, times, state | 30 days after the issue is closed or the report is removed in the app. 30 days after sending if it never reached GitHub |
-| Sealed debug log, its size and time | 90 days after sending, or sooner: at once when the report is removed in the app, and with its report's record |
+| Sealed debug log, its size and time | 90 days after sending at most. Sooner: at once when the report is removed in the app, and with its report's record |
 | Hash of the installation ID and the issue or comment number of a block | The block is lifted |
 | Counters by hash of the IP address or installation ID | Less than 24 hours |
 | Hash of a removed report's token, which stops a send still on its way | 24 hours at most |

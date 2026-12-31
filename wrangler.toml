@@ -8,7 +8,7 @@ preview_urls = false
 pattern = "report.submersion.app"
 custom_domain = true
 
-# Hourly: expired counters. Then the comparison with GitHub, and an hour later
+# Hourly: expired counters and logs. Then the comparison with GitHub, and an hour later
 # the deletion of old records. src/index.ts tells them apart by these times.
 [triggers]
 crons = ["5 * * * *", "35 3 * * *", "35 4 * * *"]

@@ -6,7 +6,7 @@
  *   npm run log -- 6301 --out ~/Downloads/crash.txt  into a new file instead
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { readLogKeys } from "./log_keys.ts";
 import { outputPath } from "./log_output.ts";
 import { findLogsSql, noLogMessage, readLogSql } from "./log_sql.ts";
@@ -27,10 +27,10 @@ if (target === undefined || rest.length > 0 || (flag !== undefined && (flag !== 
 let sql: string;
 let out: string | undefined;
 try {
-  sql = findLogsSql(target);
+  sql = findLogsSql(target, Math.floor(Date.now() / 1000));
   // npm runs this in the package's folder and tells where it was typed.
   const from = process.env.INIT_CWD ?? process.cwd();
-  if (file !== undefined) out = outputPath(file, from, existsSync);
+  if (file !== undefined) out = outputPath(file, from, existsSync, realpathSync);
 } catch (error) {
   fail((error as Error).message, 2);
 }

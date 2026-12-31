@@ -3,7 +3,7 @@ import { GitHub, GitHubRefused, publicUrl, type Posted } from "./github";
 import { hmac } from "./hash";
 import { json, now, readJson, RelayError, type Env } from "./http";
 import { checkLimits, countRequest, giveBack, isRemovedSql } from "./limits";
-import { checkLog, logStatement } from "./logs";
+import { checkLog, hasRoomSql, logStatement } from "./logs";
 import { parseReport, type Report } from "./validate";
 
 export interface ReportRow {
@@ -160,8 +160,9 @@ export async function markPublished(env: Env, reportId: string, posted: Posted):
 }
 
 /**
- * Records the send before GitHub hears of it. Null when another one did, or when
- * the report was removed meanwhile.
+ * Records the send before GitHub hears of it, together with its log. Null when
+ * another one did, or when the report was removed meanwhile. Throws when other
+ * logs have taken the space since [checkLog].
  */
 async function writePending(
   env: Env,
@@ -173,15 +174,18 @@ async function writePending(
   const time = now();
   const issue = report.target.type === "comment" ? report.target.issueNumber : null;
   const isComment = issue === null ? 0 : 1;
+  const { reportId, log } = report;
+  const space = log === null ? [] : [log.length, Number(env.LOG_STORAGE_BYTES)];
   const statement =
     turn === null
       ? env.DB.prepare(
           `INSERT INTO reports (report_id, token_hash, installation_hash, text_hash, kind,
              issue_number, is_comment, status, created_at, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?8 WHERE NOT ${isRemovedSql}
+             ${log === null ? "" : `AND ${hasRoomSql("?1")}`}
            ON CONFLICT DO NOTHING`,
         ).bind(
-          report.reportId,
+          reportId,
           tokenHash,
           installationHash,
           report.textHash,
@@ -189,29 +193,38 @@ async function writePending(
           issue,
           isComment,
           time,
+          ...space,
         )
       : env.DB.prepare(
           `UPDATE reports SET text_hash = ?1, kind = ?2, issue_number = ?3, is_comment = ?4,
              created_at = ?5, updated_at = ?5, checked_at = 0
-           WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7 AND token_hash = ?8`,
+           WHERE report_id = ?6 AND status = 'pending' AND updated_at = ?7 AND token_hash = ?8
+             ${log === null ? "" : `AND ${hasRoomSql("?6")}`}`,
         ).bind(
           report.textHash,
           report.kind,
           issue,
           isComment,
           time,
-          report.reportId,
+          reportId,
           turn,
           tokenHash,
+          ...space,
         );
-  const { reportId, log } = report;
   // Only a record that was there before can have a log to take away.
   const statements =
     log === null && turn === null
       ? [statement]
-      : [statement, logStatement(env, { reportId, tokenHash, time, log })];
+      : [statement, logStatement(env, { reportId, time, log })];
   const [written] = await env.DB.batch(statements);
-  return written!.meta.changes > 0 ? time : null;
+  if (written!.meta.changes > 0) return time;
+  const other = await env.DB.prepare(
+    "SELECT 1 FROM reports WHERE report_id = ?1 AND updated_at IS NOT ?2",
+  )
+    .bind(reportId, turn)
+    .first();
+  if (other === null && log !== null) await checkLog(env, reportId, log);
+  return null;
 }
 
 async function post(
